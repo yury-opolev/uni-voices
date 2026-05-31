@@ -1,0 +1,85 @@
+# uni-voices — HTTP API reference
+
+Base URL (as deployed by Cortex): `http://127.0.0.1:8000` (loopback only).
+All responses are JSON except the audio stream, which is `audio/pcm`.
+
+## `GET /health`
+
+Service liveness + per-engine readiness. Always `200` while the service is up;
+per-engine `loaded` drives a consumer's per-engine readiness/fallback.
+
+```json
+{
+  "ready": true,
+  "engines": {
+    "kokoro":   {"loaded": true,  "device": "cuda", "nativeSampleRate": 24000},
+    "roest-da": {"loaded": true,  "device": "cuda", "nativeSampleRate": 24000},
+    "silero-v5-russian": {"loaded": false, "device": "cuda", "nativeSampleRate": 48000}
+  }
+}
+```
+
+## `GET /voices`
+
+Persona catalogue. Optional filters: `?engine=`, `?language=`, `?gender=`.
+
+```json
+[
+  {"id":"af_heart","engine":"kokoro","language":"en","gender":"female","default":true,"description":"American — Heart"}
+]
+```
+
+A **persona** is a concrete, gender-tagged voice for a language. `default:true`
+marks the voice chosen when a caller asks for a `(language, gender)` without a
+specific `voice`.
+
+## `GET /languages`
+
+Supported languages with the genders available and the default gender.
+
+```json
+[
+  {"language":"en","engines":["kokoro"],"genders":["male","female"],"defaultGender":"female"}
+]
+```
+
+## `POST /v1/synthesize/stream`
+
+The generate endpoint. Streams `audio/pcm` (LE int16 mono) as it is produced.
+
+**Body — two selection modes:**
+
+Explicit engine + voice:
+```json
+{"engine":"kokoro","voice":"af_heart","text":"<one sentence>","sampleRate":48000}
+```
+
+Resolved by language + persona/gender:
+```json
+{"language":"en","gender":"female","text":"<one sentence>"}
+```
+
+| Field | Required | Notes |
+|-------|----------|-------|
+| `text` | yes | 1..2000 chars |
+| `engine` + `voice` | mode a | explicit; wins if present |
+| `language` | mode b | ISO 639-1 |
+| `gender` | no | `male`/`female`; defaults to the language's `defaultGender` |
+| `sampleRate` | no | default `48000`; server resamples |
+
+**Response:** `200`, `Content-Type: audio/pcm`, headers `X-Sample-Rate`,
+`X-Channels: 1`, and the resolved `X-Engine` / `X-Voice`. Body = streamed
+little-endian int16 mono PCM.
+
+**Errors:** `400` (unknown engine/voice, unsupported language, no selection,
+empty/oversized text), `503` (engine not loaded), `500` (synthesis failed).
+
+### Example (curl)
+
+```bash
+curl -N -X POST http://127.0.0.1:8000/v1/synthesize/stream \
+  -H 'content-type: application/json' \
+  -d '{"language":"en","gender":"female","text":"Hello there."}' \
+  --output out.pcm
+# play raw: ffplay -f s16le -ar 48000 -ac 1 out.pcm
+```
