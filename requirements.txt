@@ -1,7 +1,16 @@
-# Core API runtime. Engine model libraries (torch, chatterbox-tts, kokoro,
-# silero) are added per-engine in Phase B and pull from the cu124 wheel index in
-# the Dockerfile. The API core + the GPU-free test suite only need these.
+# Core API runtime (resolves from PyPI).
 fastapi
 uvicorn[standard]
 pydantic
 numpy
+
+# --- Engine model libraries (Phase B) ---
+# Installed in the Docker image from the cu124 wheel index (see Dockerfile) so
+# all engines share ONE CUDA. Not needed by the GPU-free test suite
+# (requirements-dev.txt), which exercises the API via the EchoEngine.
+torch==2.6.0
+torchaudio==2.6.0
+huggingface_hub
+kokoro
+chatterbox-tts==0.1.7
+omegaconf
