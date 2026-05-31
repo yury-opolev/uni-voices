@@ -29,6 +29,11 @@ RUN pip install --extra-index-url https://download.pytorch.org/whl/cu124 \
 
 COPY app.py registry.py ./
 COPY engines/ ./engines/
+COPY scripts/ ./scripts/
+
+# Bake all engine model weights into the image (build has network; runtime does
+# not need any). A failure here fails the build, guaranteeing an offline image.
+RUN python scripts/prefetch_models.py
 
 EXPOSE 8000
 

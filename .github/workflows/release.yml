@@ -18,6 +18,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The image bakes all model weights (Kokoro/Røst/Silero) at build time, so
+      # it is large. Reclaim ~25-30 GB of preinstalled toolchains the runner
+      # doesn't need, otherwise the build can run out of disk mid-way.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
+            /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
+          sudo docker system prune -af || true
+          df -h
+
       - name: Compute version
         id: ver
         run: echo "version=$(python scripts/version.py --build ${{ github.run_number }})" >> "$GITHUB_OUTPUT"
