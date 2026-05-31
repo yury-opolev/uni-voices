@@ -31,7 +31,7 @@ class EngineRegistry:
         engines = {
             e.name: {
                 "loaded": bool(e.loaded),
-                "device": getattr(e, "device", "cuda"),
+                "device": getattr(e, "device", "unknown"),
                 "nativeSampleRate": e.native_sample_rate,
             }
             for e in self._engines.values()

@@ -71,8 +71,13 @@ Resolved by language + persona/gender:
 `X-Channels: 1`, and the resolved `X-Engine` / `X-Voice`. Body = streamed
 little-endian int16 mono PCM.
 
-**Errors:** `400` (unknown engine/voice, unsupported language, no selection,
-empty/oversized text), `503` (engine not loaded), `500` (synthesis failed).
+**Errors:** `400` (unknown engine/voice, unknown gender, unsupported language, no
+selection, empty/oversized text, out-of-range `sampleRate`), `503` (engine not
+loaded), `500` (synthesis failed). Note: the first audio chunk is produced
+*before* the `200` is sent, so a synthesis failure that happens immediately
+returns `500`; a failure *after* streaming has begun can only truncate the body
+(inherent to chunked streaming) — clients should treat a short/empty stream as a
+failed synthesis.
 
 ### Example (curl)
 

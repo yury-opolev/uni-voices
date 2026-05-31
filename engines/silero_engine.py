@@ -6,13 +6,16 @@ import numpy as np
 from .base import Persona
 
 # Pure persona catalogue (importable without torch).
-# Silero v4 Russian speakers. Genders per the model card.
+# Russian speakers from the Silero `v4_ru` torch.hub model (the current Silero
+# Russian TTS bundle). The engine NAME is kept as "silero-v5-russian" to match
+# the voiceIds already used by the consuming Cortex config; the underlying
+# torch.hub model is v4_ru. Genders per the model card.
 SILERO_PERSONAS: list[Persona] = [
-    Persona("kseniya", "ru", "female", "Silero v4 — Kseniya", default=True),
-    Persona("baya", "ru", "female", "Silero v4 — Baya"),
-    Persona("xenia", "ru", "female", "Silero v4 — Xenia"),
-    Persona("aidar", "ru", "male", "Silero v4 — Aidar", default=True),
-    Persona("eugene", "ru", "male", "Silero v4 — Eugene"),
+    Persona("kseniya", "ru", "female", "Silero RU — Kseniya", default=True),
+    Persona("baya", "ru", "female", "Silero RU — Baya"),
+    Persona("xenia", "ru", "female", "Silero RU — Xenia"),
+    Persona("aidar", "ru", "male", "Silero RU — Aidar", default=True),
+    Persona("eugene", "ru", "male", "Silero RU — Eugene"),
 ]
 
 

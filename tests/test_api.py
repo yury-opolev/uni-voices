@@ -61,6 +61,25 @@ def test_stream_no_selection_400(client):
     assert r.status_code == 400
 
 
+def test_stream_unknown_gender_400(client):
+    r = client.post("/v1/synthesize/stream", json={"language": "en", "gender": "robot", "text": "a"})
+    assert r.status_code == 400
+
+
+def test_stream_engine_failure_returns_500(client_failing):
+    # The engine raises on first chunk; priming surfaces it as 500 (not a
+    # truncated 200) — see app.py synthesize_stream.
+    r = client_failing.post("/v1/synthesize/stream",
+                            json={"engine": "echo", "voice": "e_fem", "text": "a"})
+    assert r.status_code == 500
+
+
+def test_stream_sample_rate_out_of_range_422(client):
+    r = client.post("/v1/synthesize/stream",
+                    json={"engine": "echo", "voice": "e_fem", "text": "a", "sampleRate": 999999})
+    assert r.status_code == 422
+
+
 def test_stream_empty_text_rejected(client):
     r = client.post("/v1/synthesize/stream",
                     json={"engine": "echo", "voice": "e_fem", "text": ""})
