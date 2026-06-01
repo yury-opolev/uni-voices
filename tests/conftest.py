@@ -16,3 +16,9 @@ def client():
 def client_failing():
     app_module.REGISTRY = EngineRegistry([EchoEngine(fail=True)])
     return TestClient(app_module.app)
+
+
+@pytest.fixture
+def client_empty():
+    app_module.REGISTRY = EngineRegistry([EchoEngine(empty=True)])
+    return TestClient(app_module.app)

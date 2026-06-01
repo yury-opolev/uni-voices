@@ -84,3 +84,12 @@ def test_stream_empty_text_rejected(client):
     r = client.post("/v1/synthesize/stream",
                     json={"engine": "echo", "voice": "e_fem", "text": ""})
     assert r.status_code in (400, 422)
+
+
+def test_stream_empty_output_is_200_not_500(client_empty):
+    # An engine that yields nothing (no exception) -- valid-but-unpronounceable
+    # input -- must produce a normal 200 with an empty body, never a 500.
+    r = client_empty.post("/v1/synthesize/stream",
+                          json={"engine": "echo", "voice": "e_fem", "text": "abc"})
+    assert r.status_code == 200
+    assert len(r.content) == 0
