@@ -1,4 +1,5 @@
 from __future__ import annotations
+import re
 from typing import Iterator
 
 import numpy as np
@@ -17,6 +18,21 @@ SILERO_PERSONAS: list[Persona] = [
     Persona("aidar", "ru", "male", "Silero RU — Aidar", default=True),
     Persona("eugene", "ru", "male", "Silero RU — Eugene"),
 ]
+
+
+_CYRILLIC_RE = re.compile(r"[Ѐ-ӿԀ-ԯ]")
+
+
+def has_cyrillic(text: str) -> bool:
+    """True if the text contains at least one Cyrillic letter."""
+    return bool(_CYRILLIC_RE.search(text or ""))
+
+
+def prepare_text(text: str) -> str:
+    """Text to hand to Silero, or empty string when there is nothing the Russian
+    model can pronounce (no Cyrillic). Pre-filtering keeps the engine off
+    un-pronounceable Latin/punctuation fragments entirely."""
+    return text if has_cyrillic(text) else ""
 
 
 class SileroEngine:
@@ -56,7 +72,13 @@ class SileroEngine:
 
     def synth_stream(self, text: str, voice: str, language: str | None) -> Iterator[np.ndarray]:
         # Silero synthesises a whole utterance; emit it as a single chunk.
-        audio = self._model.apply_tts(
-            text=text, speaker=voice, sample_rate=self.native_sample_rate)
+        prepared = prepare_text(text)
+        if not prepared:
+            return  # nothing pronounceable -> empty stream (never an error)
+        try:
+            audio = self._model.apply_tts(
+                text=prepared, speaker=voice, sample_rate=self.native_sample_rate)
+        except Exception:  # noqa: BLE001 — bad input must not raise/500; yield nothing
+            return
         arr = audio.detach().cpu().numpy() if hasattr(audio, "detach") else np.asarray(audio)
         yield arr.reshape(-1).astype(np.float32)
