@@ -27,13 +27,16 @@ COPY requirements.txt .
 RUN pip install --extra-index-url https://download.pytorch.org/whl/cu124 \
         -r requirements.txt
 
-COPY app.py registry.py ./
-COPY engines/ ./engines/
-COPY scripts/ ./scripts/
-
 # Bake all engine model weights into the image (build has network; runtime does
 # not need any). A failure here fails the build, guaranteeing an offline image.
+# Done BEFORE copying app/engine code: prefetch_models.py is self-contained
+# (it doesn't import the engines), so app/engine edits no longer re-trigger the
+# multi-GB model downloads on rebuild.
+COPY scripts/ ./scripts/
 RUN python scripts/prefetch_models.py
+
+COPY app.py registry.py ./
+COPY engines/ ./engines/
 
 EXPOSE 8000
 

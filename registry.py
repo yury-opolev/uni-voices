@@ -27,10 +27,14 @@ class EngineRegistry:
             raise UnknownEngine(name)
         return self._engines[name]
 
+    def all(self) -> list[TtsEngine]:
+        return list(self._engines.values())
+
     def health(self) -> dict:
         engines = {
             e.name: {
                 "loaded": bool(e.loaded),
+                "resident": bool(getattr(e, "resident", e.loaded)),
                 "device": getattr(e, "device", "unknown"),
                 "nativeSampleRate": e.native_sample_rate,
             }

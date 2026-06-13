@@ -1,6 +1,8 @@
 from __future__ import annotations
 import logging
 import os
+import threading
+import time
 from contextlib import asynccontextmanager
 from typing import Iterator
 
@@ -18,6 +20,28 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 
 _VALID_GENDERS = {"male", "female"}
 
+# Seconds of inactivity after which an engine's model is released from VRAM
+# (Ollama-style). The next synth lazy-reloads it (~a few seconds). 0 disables.
+IDLE_UNLOAD_SECONDS = int(os.environ.get("UNIVOICES_IDLE_UNLOAD_SECONDS", str(8 * 3600)))
+
+
+def _start_idle_reaper(registry: "EngineRegistry") -> None:
+    if IDLE_UNLOAD_SECONDS <= 0:
+        return
+
+    def reap() -> None:
+        while True:
+            time.sleep(60)
+            for e in registry.all():
+                try:
+                    if getattr(e, "resident", False) and e.idle_seconds() >= IDLE_UNLOAD_SECONDS:
+                        e.evict()
+                except Exception:  # noqa: BLE001
+                    logger.exception("idle reaper error for engine %s", getattr(e, "name", "?"))
+
+    threading.Thread(target=reap, name="idle-unload", daemon=True).start()
+    logger.info("uni-voices idle VRAM unload enabled: %ds", IDLE_UNLOAD_SECONDS)
+
 # Replaced at startup (real engines via lifespan) or by tests (echo via conftest).
 # Module-level so the GPU-free test suite can inject a registry before the app
 # starts — the lazy torch import in lifespan then never runs.
@@ -33,6 +57,7 @@ async def lifespan(_app: FastAPI):
         from engines.roest_engine import RoestEngine
         from engines.silero_engine import SileroEngine
         REGISTRY = EngineRegistry([KokoroEngine(), RoestEngine(), SileroEngine()])
+        _start_idle_reaper(REGISTRY)
     yield
 
 

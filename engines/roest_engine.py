@@ -5,7 +5,7 @@ from typing import Iterator
 
 import numpy as np
 
-from .base import Persona
+from .base import GpuEngine, Persona
 
 # Pure persona catalogue (importable without torch).
 # CoRal Røst-v3 speaker genders verified empirically (danish-tts spike):
@@ -54,49 +54,49 @@ def _build_voice_reference(model_dir: str, speaker: str):
     return out_path
 
 
-class RoestEngine:
+class RoestEngine(GpuEngine):
     """CoRal Røst-v3 Danish TTS (chatterbox multilingual) on the GPU.
 
     Ports the proven lib/danish-tts logic into the engine shape. torch /
-    chatterbox / huggingface_hub are imported lazily.
+    chatterbox / huggingface_hub are imported lazily. Idle VRAM unload + lazy
+    reload come from :class:`GpuEngine`.
     """
     name = "roest-da"
     native_sample_rate = 24000  # overwritten from model.sr once loaded
 
     def __init__(self) -> None:
-        self.device = "cpu"
-        self._loaded = False
+        self._init_idle()
         self._model = None
         self._voice_refs: dict[str, str] = {}
-        try:
-            import torch
-            from chatterbox.mtl_tts import ChatterboxMultilingualTTS
-            from huggingface_hub import snapshot_download
+        self._initial_build()
 
-            self.device = "cuda" if torch.cuda.is_available() else "cpu"
-            model_dir = snapshot_download(
-                repo_id=MODEL_REPO,
-                token=os.getenv("HF_TOKEN") or None,
-                allow_patterns=["*.safetensors", "*.json", "*.pt", "*.wav"],
-            )
-            self._model = ChatterboxMultilingualTTS.from_local(model_dir, device=self.device)
-            self.native_sample_rate = int(self._model.sr)
-            for speaker in ("mic", "nic"):
+    def _build(self) -> None:
+        import torch  # noqa: F401
+        from chatterbox.mtl_tts import ChatterboxMultilingualTTS
+        from huggingface_hub import snapshot_download
+
+        self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        model_dir = snapshot_download(
+            repo_id=MODEL_REPO,
+            token=os.getenv("HF_TOKEN") or None,
+            allow_patterns=["*.safetensors", "*.json", "*.pt", "*.wav"],
+        )
+        self._model = ChatterboxMultilingualTTS.from_local(model_dir, device=self.device)
+        self.native_sample_rate = int(self._model.sr)
+        # Voice references are cheap to (re)build and only needed once; skip if present.
+        for speaker in ("mic", "nic"):
+            if speaker not in self._voice_refs:
                 ref = _build_voice_reference(model_dir, speaker)
                 if ref is not None:
                     self._voice_refs[speaker] = ref
-            self._loaded = True
-        except Exception:  # noqa: BLE001 — engine stays not-loaded; /health reports it
-            self._loaded = False
 
-    @property
-    def loaded(self) -> bool:
-        return self._loaded
+    def _release(self) -> None:
+        self._model = None
 
     def voices(self) -> list[Persona]:
         return list(ROEST_PERSONAS)
 
-    def synth_stream(self, text: str, voice: str, language: str | None) -> Iterator[np.ndarray]:
+    def _synth(self, text: str, voice: str, language: str | None) -> Iterator[np.ndarray]:
         audio_prompt_path = self._voice_refs.get(voice)
         stream_fn = getattr(self._model, "generate_stream", None)
         if callable(stream_fn):

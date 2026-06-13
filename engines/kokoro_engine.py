@@ -3,7 +3,7 @@ from typing import Iterator
 
 import numpy as np
 
-from .base import Persona
+from .base import GpuEngine, Persona
 
 # Pure persona catalogue (importable without torch, so it is unit-testable).
 # Kokoro voice ids encode accent/gender: first letter a/b=English(US/UK),
@@ -21,35 +21,33 @@ KOKORO_PERSONAS: list[Persona] = [
 _LANG_CODE = {"en": "a"}
 
 
-class KokoroEngine:
+class KokoroEngine(GpuEngine):
     """Kokoro TTS on the GPU via the `kokoro` pipeline. 24 kHz mono float32.
 
-    torch / kokoro are imported lazily in __init__ so importing this module
+    torch / kokoro are imported lazily in ``_build`` so importing this module
     (e.g. for the persona catalogue or in the GPU-free test suite) does not pull
-    in torch.
+    in torch. Idle VRAM unload + lazy reload come from :class:`GpuEngine`.
     """
     name = "kokoro"
     native_sample_rate = 24000
 
     def __init__(self) -> None:
-        self.device = "cpu"
-        self._loaded = False
+        self._init_idle()
         self._pipelines: dict[str, object] = {}
-        try:
-            import torch  # noqa: F401
-            from kokoro import KPipeline
+        self._KPipeline = None
+        self._initial_build()
 
-            self.device = "cuda" if torch.cuda.is_available() else "cpu"
-            # One pipeline per language code; lang 'a' (English) is the default.
-            self._KPipeline = KPipeline
-            self._pipelines["a"] = KPipeline(lang_code="a")
-            self._loaded = True
-        except Exception:  # noqa: BLE001 — engine stays not-loaded; /health reports it
-            self._loaded = False
+    def _build(self) -> None:
+        import torch  # noqa: F401
+        from kokoro import KPipeline
 
-    @property
-    def loaded(self) -> bool:
-        return self._loaded
+        self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        # One pipeline per language code; lang 'a' (English) is the default.
+        self._KPipeline = KPipeline
+        self._pipelines = {"a": KPipeline(lang_code="a")}
+
+    def _release(self) -> None:
+        self._pipelines = {}
 
     def voices(self) -> list[Persona]:
         return list(KOKORO_PERSONAS)
@@ -60,7 +58,7 @@ class KokoroEngine:
             self._pipelines[code] = self._KPipeline(lang_code=code)
         return self._pipelines[code]
 
-    def synth_stream(self, text: str, voice: str, language: str | None) -> Iterator[np.ndarray]:
+    def _synth(self, text: str, voice: str, language: str | None) -> Iterator[np.ndarray]:
         pipeline = self._pipeline_for(language)
         # KPipeline yields (graphemes, phonemes, audio) per segment; stream each
         # segment so playback can start before the whole sentence finishes.
