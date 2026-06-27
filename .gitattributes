@@ -1,0 +1,11 @@
+# Shell scripts and Dockerfiles MUST keep LF in the working tree, even on Windows.
+# With core.autocrlf=true and no rule, a fresh Windows clone checks these out as
+# CRLF. A CRLF shell script COPYed into a Linux Docker image breaks its shebang:
+# the kernel tries to exec `/bin/sh\r` and fails with
+# `exec ...: No such file or directory` (exit 127, container crash-loop).
+# Defensive: this image currently uses a direct `uvicorn` CMD (no shell
+# entrypoint), but this keeps any future shell scripts safe across clones.
+*.sh         text eol=lf
+*.bash       text eol=lf
+Dockerfile   text eol=lf
+*.dockerfile text eol=lf
