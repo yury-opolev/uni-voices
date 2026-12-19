@@ -35,7 +35,7 @@ RUN pip install --extra-index-url https://download.pytorch.org/whl/cu124 \
 COPY scripts/ ./scripts/
 RUN python scripts/prefetch_models.py
 
-COPY app.py registry.py ./
+COPY app.py registry.py streaming.py ./
 COPY engines/ ./engines/
 
 EXPOSE 8000

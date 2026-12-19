@@ -4,16 +4,15 @@ import os
 import threading
 import time
 from contextlib import asynccontextmanager
-from typing import Iterator
-
 import numpy as np
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from engines.base import CANONICAL_SAMPLE_RATE, resample_f32, to_pcm16
+from engines.base import CANONICAL_SAMPLE_RATE, EngineBusy, resample_f32, to_pcm16
 from registry import (EngineRegistry, UnknownEngine, UnknownVoice,
                       UnsupportedLanguage)
+from streaming import ClosingStreamingResponse, response_body
 
 logger = logging.getLogger("uni-voices")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -25,6 +24,15 @@ _VALID_GENDERS = {"male", "female"}
 IDLE_UNLOAD_SECONDS = int(os.environ.get("UNIVOICES_IDLE_UNLOAD_SECONDS", str(8 * 3600)))
 
 
+def _reap_once(registry: "EngineRegistry") -> None:
+    for e in registry.all():
+        try:
+            if hasattr(e, "evict_if_idle"):
+                e.evict_if_idle(IDLE_UNLOAD_SECONDS)
+        except Exception:  # noqa: BLE001
+            logger.exception("idle reaper error for engine %s", getattr(e, "name", "?"))
+
+
 def _start_idle_reaper(registry: "EngineRegistry") -> None:
     if IDLE_UNLOAD_SECONDS <= 0:
         return
@@ -32,12 +40,7 @@ def _start_idle_reaper(registry: "EngineRegistry") -> None:
     def reap() -> None:
         while True:
             time.sleep(60)
-            for e in registry.all():
-                try:
-                    if getattr(e, "resident", False) and e.idle_seconds() >= IDLE_UNLOAD_SECONDS:
-                        e.evict()
-                except Exception:  # noqa: BLE001
-                    logger.exception("idle reaper error for engine %s", getattr(e, "name", "?"))
+            _reap_once(registry)
 
     threading.Thread(target=reap, name="idle-unload", daemon=True).start()
     logger.info("uni-voices idle VRAM unload enabled: %ds", IDLE_UNLOAD_SECONDS)
@@ -80,8 +83,10 @@ class SynthRequest(BaseModel):
 
 
 @app.get("/health")
-def health() -> JSONResponse:
-    return JSONResponse(_registry().health(), status_code=200)
+async def health() -> JSONResponse:
+    report = _registry().health()
+    fatal = any(e.get("state") == "fatal" for e in report["engines"].values())
+    return JSONResponse(report, status_code=503 if fatal else 200)
 
 
 @app.get("/voices")
@@ -116,7 +121,7 @@ def synthesize_stream(req: SynthRequest):
         raise HTTPException(status_code=400, detail=f"unsupported language: {ex}") from ex
 
     engine = reg.get(engine_name)
-    if not engine.loaded:
+    if not engine.loaded or not reg.health()["ready"]:
         raise HTTPException(status_code=503, detail=f"engine '{engine_name}' not loaded")
 
     src_rate = engine.native_sample_rate
@@ -136,19 +141,11 @@ def synthesize_stream(req: SynthRequest):
     iterator = iter(raw)
     try:
         first = next(iterator, None)
+    except EngineBusy as ex:
+        raise HTTPException(status_code=429, detail=str(ex), headers={"Retry-After": "1"}) from ex
     except Exception as ex:  # noqa: BLE001 — boundary: map engine failure to 500
         logger.exception("synthesis failed for %s/%s", engine_name, voice)
         raise HTTPException(status_code=500, detail=f"synthesis failed: {ex}") from ex
-
-    def body() -> Iterator[bytes]:
-        if first is not None:
-            data = encode(first)
-            if data:
-                yield data
-        for chunk in iterator:
-            data = encode(chunk)
-            if data:
-                yield data
 
     headers = {
         "X-Sample-Rate": str(dst_rate),
@@ -156,7 +153,8 @@ def synthesize_stream(req: SynthRequest):
         "X-Engine": engine_name,
         "X-Voice": voice,
     }
-    return StreamingResponse(body(), media_type="audio/pcm", headers=headers)
+    return ClosingStreamingResponse(response_body(iterator, first, encode), iterator.close,
+                                    media_type="audio/pcm", headers=headers)
 
 
 if __name__ == "__main__":

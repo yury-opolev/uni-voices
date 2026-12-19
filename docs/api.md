@@ -5,8 +5,13 @@ All responses are JSON except the audio stream, which is `audio/pcm`.
 
 ## `GET /health`
 
-Service liveness + per-engine readiness. Always `200` while the service is up;
-per-engine `loaded` drives a consumer's per-engine readiness/fallback.
+Service liveness + per-engine readiness. `200` while any engine can serve;
+`503` when a fatal CUDA fault (`state: "fatal"`) leaves none able to. Per-engine
+`loaded` drives a consumer's per-engine readiness/fallback. `state` is one of
+`available`, `idle` (evicted, reloads on demand), `inference`, `fatal`
+(CUDA/cuDNN/cuBLAS fault; needs a process restart, requests get 503) or
+`unavailable`. Transient out-of-memory is not fatal. `lastError` carries the
+latest failure. A failure after the response has started aborts the connection.
 
 ```json
 {

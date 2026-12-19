@@ -4,7 +4,7 @@ from typing import Iterator
 
 import numpy as np
 
-from .base import GpuEngine, Persona
+from .base import GpuEngine, Persona, _log
 
 # Pure persona catalogue (importable without torch).
 # Russian speakers from the Silero `v4_ru` torch.hub model (the current Silero
@@ -76,7 +76,11 @@ class SileroEngine(GpuEngine):
         try:
             audio = self._model.apply_tts(
                 text=prepared, speaker=voice, sample_rate=self.native_sample_rate)
-        except Exception:  # noqa: BLE001 — bad input must not raise/500; yield nothing
+        except ValueError:
+            # Silero's rejection of text/speaker it cannot synthesise; operational
+            # faults (CUDA, OOM, ...) are not ValueError and propagate.
+            _log.warning("silero rejected input for voice '%s' (%d chars)",
+                         voice, len(prepared), exc_info=True)
             return
         arr = audio.detach().cpu().numpy() if hasattr(audio, "detach") else np.asarray(audio)
         yield arr.reshape(-1).astype(np.float32)

@@ -34,6 +34,19 @@ and refuses overwriting. Run checker regressions with
 
 ## API
 
+Each engine admits one live synthesis stream; another request to the same engine
+fails promptly with 429 and `Retry-After` rather than waiting in the shared worker
+pool. Other engines can serve independently. A stream holds a model-residency lease
+until normal completion, error or disconnect; idle eviction rechecks that lease
+and idleness atomically. No thread-owned lock is held across streaming yields.
+
+Operational model failures propagate instead of silently becoming empty audio.
+Known sticky CUDA-context failures make process health return 503, even if another
+engine has not encountered the poisoned context yet. Allocation failures are not
+sticky fatal state. First-chunk errors remain HTTP failures; mid-stream failures
+abort the response. Response cleanup closes primed generators even if headers
+cannot be sent. Existing model weights, voices, precision and PCM remain unchanged.
+
 - `GET /health` — service liveness + per-engine readiness.
 - `GET /voices` (`?engine=&language=&gender=`) — persona catalogue
   (`id, engine, language, gender, default, description`).
