@@ -62,6 +62,14 @@ cannot be sent. Existing model weights, voices, precision and PCM remain unchang
   Returns chunked `audio/pcm` (LE int16 mono) with `X-Sample-Rate`, `X-Channels`,
   and the resolved `X-Engine` / `X-Voice` headers.
 
+### Engine selection
+
+`UNIVOICES_ENGINES` is a comma-separated list of engines to import and construct
+(`kokoro`, `roest-da`, `silero-v5-russian`). Unset keeps all three. An empty,
+blank-item, duplicate or unknown value fails startup. `/health`, `/voices` and
+`/languages` only report the selected engines (e.g. `kokoro,silero-v5-russian`
+serves English and Russian and never loads the Danish engine).
+
 ## Develop / test (no GPU)
 
 ```bash

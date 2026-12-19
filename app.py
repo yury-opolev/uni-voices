@@ -56,10 +56,8 @@ async def lifespan(_app: FastAPI):
     global REGISTRY
     if REGISTRY is None:
         # Imported lazily so importing this module / running tests never loads torch.
-        from engines.kokoro_engine import KokoroEngine
-        from engines.roest_engine import RoestEngine
-        from engines.silero_engine import SileroEngine
-        REGISTRY = EngineRegistry([KokoroEngine(), RoestEngine(), SileroEngine()])
+        from engine_selection import build_engines_from_env
+        REGISTRY = EngineRegistry(build_engines_from_env())
         _start_idle_reaper(REGISTRY)
     yield
 
