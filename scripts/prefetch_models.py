@@ -13,7 +13,13 @@ disk and get placed on CUDA at runtime.
 """
 from __future__ import annotations
 
+import hashlib
+import os
+from pathlib import Path
 import sys
+
+KOKORO_REVISION = "f3ff3571791e39611d31c381e3a41a3af07b4987"
+SILERO_SHA256 = "896ab96347d5bd781ab97959d4fd6885620e5aab52405d3445626eb7c1414b00"
 
 
 def prefetch_kokoro() -> None:
@@ -22,12 +28,16 @@ def prefetch_kokoro() -> None:
     print(">> Kokoro: hexgrad/Kokoro-82M (+ voices, misaki/spaCy g2p)", flush=True)
     from huggingface_hub import snapshot_download
 
-    snapshot_download("hexgrad/Kokoro-82M")
+    snapshot_download("hexgrad/Kokoro-82M", revision=KOKORO_REVISION)
     # Construct once on CPU to trigger the misaki g2p + spaCy ontonotes download
     # (the GitHub asset seen failing at runtime) into the baked cache.
     from kokoro import KPipeline
 
     KPipeline(lang_code="a")
+    home = Path(os.environ.get("HF_HOME", str(Path.home() / ".cache" / "huggingface")))
+    ref = home / "hub" / "models--hexgrad--Kokoro-82M" / "refs" / "main"
+    if ref.read_text(encoding="utf-8").strip() != KOKORO_REVISION:
+        raise ValueError("Kokoro runtime weights differ from the approved quality baseline")
 
 
 def prefetch_roest() -> None:
@@ -58,6 +68,9 @@ def prefetch_silero() -> None:
         language="ru",
         speaker="v4_ru",
     )
+    model = Path(torch.hub.get_dir()) / "snakers4_silero-models_master" / "src" / "silero" / "model" / "v4_ru.pt"
+    if hashlib.sha256(model.read_bytes()).hexdigest() != SILERO_SHA256:
+        raise ValueError("Silero runtime weights differ from the approved quality baseline")
 
 
 def main() -> int:

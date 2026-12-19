@@ -47,6 +47,10 @@ sticky fatal state. First-chunk errors remain HTTP failures; mid-stream failures
 abort the response. Response cleanup closes primed generators even if headers
 cannot be sent. Existing model weights, voices, precision and PCM remain unchanged.
 
+Runtime dependency versions match the inspected serving image. Build-time prefetch
+pins the public Kokoro model revision and checks the Russian Silero weight hash
+against that baseline; a changed model fails the build instead of silently shipping.
+
 - `GET /health` — service liveness + per-engine readiness.
 - `GET /voices` (`?engine=&language=&gender=`) — persona catalogue
   (`id, engine, language, gender, default, description`).

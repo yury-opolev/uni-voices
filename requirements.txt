@@ -1,8 +1,8 @@
 # Core API runtime (resolves from PyPI).
-fastapi
-uvicorn[standard]
-pydantic
-numpy
+fastapi==0.136.3
+uvicorn[standard]==0.48.0
+pydantic==2.13.4
+numpy==1.26.4
 
 # --- Engine model libraries (Phase B) ---
 # Installed in the Docker image from the cu124 wheel index (see Dockerfile) so
@@ -10,7 +10,8 @@ numpy
 # (requirements-dev.txt), which exercises the API via the EchoEngine.
 torch==2.6.0
 torchaudio==2.6.0
-huggingface_hub
-kokoro
+huggingface_hub==1.17.0
+transformers==5.2.0
+kokoro==0.9.4
 chatterbox-tts==0.1.7
-omegaconf
+omegaconf==2.3.0
