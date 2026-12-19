@@ -6,10 +6,11 @@ import time
 from contextlib import asynccontextmanager
 import numpy as np
 from fastapi import FastAPI, HTTPException
+from fastapi import Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from engines.base import CANONICAL_SAMPLE_RATE, EngineBusy, resample_f32, to_pcm16
+from engines.base import CANONICAL_SAMPLE_RATE, EngineBusy, NothingToSpeak, resample_f32, to_pcm16
 from registry import (EngineRegistry, UnknownEngine, UnknownVoice,
                       UnsupportedLanguage)
 from streaming import ClosingStreamingResponse, response_body
@@ -139,11 +140,19 @@ def synthesize_stream(req: SynthRequest):
     iterator = iter(raw)
     try:
         first = next(iterator, None)
+    except NothingToSpeak:
+        # Validated unpronounceable input: an explicit no-audio outcome, not a fault.
+        return Response(status_code=204)
     except EngineBusy as ex:
         raise HTTPException(status_code=429, detail=str(ex), headers={"Retry-After": "1"}) from ex
     except Exception as ex:  # noqa: BLE001 — boundary: map engine failure to 500
         logger.exception("synthesis failed for %s/%s", engine_name, voice)
         raise HTTPException(status_code=500, detail=f"synthesis failed: {ex}") from ex
+
+    if first is None:
+        # Completed without audio or error: nothing to say. An explicit 204, so clients can
+        # tell it from a failed (empty/truncated) 200 stream.
+        return Response(status_code=204)
 
     headers = {
         "X-Sample-Rate": str(dst_rate),

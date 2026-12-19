@@ -74,6 +74,11 @@ def is_fatal_fault(ex: BaseException) -> bool:
     return any(token in text for token in sticky)
 
 
+class NothingToSpeak(Exception):
+    """Validated input the engine cannot pronounce (no letters/digits, wrong script, or a
+    model rejection of the text). A deliberate no-audio outcome, not a fault."""
+
+
 class EngineBusy(Exception):
     """An engine already has a live stream; admission does not block threads."""
 
@@ -192,6 +197,8 @@ class GpuEngine:
     def synth_stream(self, text: str, voice: str, language: str | None) -> Iterator[np.ndarray]:
         if self._fatal is not None:
             raise RuntimeError(f"engine '{self.name}' is fatal: {self._fatal}")
+        if not any(c.isalnum() for c in text):
+            raise NothingToSpeak("text has no pronounceable characters")
         if not self._infer.acquire(blocking=False):
             raise EngineBusy(f"engine '{self.name}' already has an active stream")
         leased = False
@@ -204,8 +211,13 @@ class GpuEngine:
                 chunk = next(inner, None)
                 if chunk is None:
                     break
+                if np.asarray(chunk).size == 0:
+                    continue  # an empty segment is not audio; a stream of only these yields nothing
                 yield chunk
             self._last_error = None
+        except NothingToSpeak:
+            self._last_error = None
+            raise
         except Exception as ex:  # noqa: BLE001 — classify, then re-raise to the caller
             self._record_failure(ex)
             raise

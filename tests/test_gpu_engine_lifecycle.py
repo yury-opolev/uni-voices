@@ -6,7 +6,11 @@ import numpy as np
 import pytest
 
 import app as app_module
-from engines.base import EngineBusy, GpuEngine, Persona, is_fatal_fault
+from starlette.testclient import TestClient
+
+from engines.base import EngineBusy, GpuEngine, NothingToSpeak, Persona, is_fatal_fault
+from engines.echo_engine import EchoEngine
+from engines.kokoro_engine import KokoroEngine
 from engines.silero_engine import SileroEngine
 from registry import EngineRegistry
 
@@ -216,9 +220,33 @@ def test_silero_unexpected_runtime_error_propagates_without_fatal():
     assert eng.state == "available"
 
 
-def test_silero_validated_bad_input_and_no_cyrillic_stay_empty():
-    assert list(_silero(ValueError("too long")).synth_stream("Привет", "kseniya", "ru")) == []
-    assert list(_silero().synth_stream("Hello", "kseniya", "ru")) == []
+@pytest.mark.parametrize("make,text", [
+    (lambda: _silero(ValueError("too long")), "Привет"),
+    (lambda: _silero(), "Hello"),
+    (lambda: _silero(), "!?... — 、"),
+    (lambda: FakeModelEngine(), "...!?"),
+])
+def test_validated_unpronounceable_input_is_an_explicit_nothing_to_speak(make, text):
+    eng = make()
+    with pytest.raises(NothingToSpeak):
+        list(eng.synth_stream(text, "kseniya" if isinstance(eng, SileroEngine) else "v", "ru"))
+    assert eng.state in ("available", "idle") and eng.health_info()["lastError"] is None
+
+
+def test_api_answers_204_for_every_validated_no_audio_outcome(client_empty):
+    for text, voice in (("Hello", "kseniya"), ("?!.", "kseniya")):
+        app_module.REGISTRY = EngineRegistry([_silero()])
+        r = TestClient(app_module.app).post("/v1/synthesize/stream",
+                                            json={"engine": "silero-v5-russian", "voice": voice, "text": text})
+        assert r.status_code == 204 and r.content == b""
+    app_module.REGISTRY = EngineRegistry([_silero(ValueError("too long"))])
+    r = TestClient(app_module.app).post("/v1/synthesize/stream",
+                                        json={"engine": "silero-v5-russian", "voice": "kseniya", "text": "Привет"})
+    assert r.status_code == 204
+    app_module.REGISTRY = EngineRegistry([EchoEngine(empty=True)])
+    r = TestClient(app_module.app).post("/v1/synthesize/stream",
+                                        json={"engine": "echo", "voice": "e_fem", "text": "abc"})
+    assert r.status_code == 204 and r.content == b""
 
 
 def test_oom_is_not_permanent_and_engine_keeps_serving():
@@ -323,3 +351,36 @@ def test_real_asgi_disconnect_closes_a_primed_engine_even_before_body_starts(fai
     asyncio.run(disconnected())
     assert eng.inner_closed == 1
     assert eng.evict() is True
+
+
+class FakeKokoroPipeline:
+    def __init__(self, segments):
+        self.segments = segments
+
+    def __call__(self, text, voice):
+        return iter(self.segments)
+
+
+def _kokoro(segments):
+    eng = KokoroEngine.__new__(KokoroEngine)
+    eng._init_idle()
+    eng._pipelines = {"a": FakeKokoroPipeline(segments)}
+    eng._KPipeline = None
+    eng._available = eng._resident = True
+    return eng
+
+
+@pytest.mark.parametrize("segments", [[], [("g", "", np.zeros(0, dtype=np.float32))]])
+def test_kokoro_text_the_g2p_cannot_speak_is_204_not_an_empty_200(segments):
+    # Real case: letters pass the character check but KPipeline yields no audio (or only empty segments).
+    app_module.REGISTRY = EngineRegistry([_kokoro(segments)])
+    r = TestClient(app_module.app).post("/v1/synthesize/stream",
+                                        json={"engine": "kokoro", "voice": "af_heart", "text": "ハロー"})
+    assert r.status_code == 204 and r.content == b""
+
+
+def test_kokoro_real_audio_still_streams_200():
+    app_module.REGISTRY = EngineRegistry([_kokoro([("g", "p", np.ones(240, dtype=np.float32) * 0.1)])])
+    r = TestClient(app_module.app).post("/v1/synthesize/stream",
+                                        json={"engine": "kokoro", "voice": "af_heart", "text": "Hello"})
+    assert r.status_code == 200 and len(r.content) > 0
