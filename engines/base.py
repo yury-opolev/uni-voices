@@ -55,6 +55,34 @@ def resample_f32(chunk: np.ndarray, src_rate: int, dst_rate: int) -> np.ndarray:
     return np.interp(src_idx, np.arange(x.size), x).astype(np.float32)
 
 
+def is_fatal_fault(ex: BaseException) -> bool:
+    """Only known context faults are sticky; inspect wrapped model exceptions."""
+    errors, seen = [], set()
+    while ex is not None and id(ex) not in seen:
+        seen.add(id(ex))
+        errors.append(ex)
+        ex = ex.__cause__ or ex.__context__
+    text = " ".join(f"{type(error).__name__} {error}" for error in errors).lower()
+    transient = ("out of memory", "outofmemory", "alloc_failed", "not_initialized",
+                 "cudaerrormemoryallocation")
+    if any(isinstance(error, MemoryError) for error in errors) or any(token in text for token in transient):
+        return False
+    sticky = ("illegal memory access", "device-side assert", "unspecified launch failure",
+              "cuda error: unknown error", "cuda driver error",
+              "cudnn_status_execution_failed", "cublas_status_execution_failed",
+              "cudnn_status_internal_error")
+    return any(token in text for token in sticky)
+
+
+class NothingToSpeak(Exception):
+    """Validated input the engine cannot pronounce (no letters/digits, wrong script, or a
+    model rejection of the text). A deliberate no-audio outcome, not a fault."""
+
+
+class EngineBusy(Exception):
+    """An engine already has a live stream; admission does not block threads."""
+
+
 class GpuEngine:
     """Base for the GPU TTS engines that adds idle VRAM unload (Ollama-style).
 
@@ -76,8 +104,12 @@ class GpuEngine:
         self.device = "cpu"
         self._available = False   # built successfully at least once
         self._resident = False    # model currently in VRAM
-        self._idle_lock = threading.RLock()
+        self._idle_lock = threading.RLock()  # short critical sections only; never held across a yield
         self._last_used = time.monotonic()
+        self._active = 0          # live synthesis leases (generators between first and last next())
+        self._infer = threading.Semaphore(1)  # one model computation at a time; may be released by any thread
+        self._fatal: str | None = None
+        self._last_error: str | None = None
 
     def _initial_build(self) -> None:
         """Eager build at startup; failures leave the engine unavailable (logged)."""
@@ -91,20 +123,38 @@ class GpuEngine:
 
     @property
     def loaded(self) -> bool:
-        return self._available
+        return self._available and self._fatal is None
 
     @property
     def resident(self) -> bool:
         return self._resident
 
+    @property
+    def state(self) -> str:
+        if self._fatal is not None:
+            return "fatal"
+        if not self._available:
+            return "unavailable"
+        if self._active > 0:
+            return "inference"
+        return "available" if self._resident else "idle"
+
+    def health_info(self) -> dict:
+        return {"state": self.state, "activeSynth": self._active,
+                "lastError": self._fatal or self._last_error}
+
     def idle_seconds(self) -> float:
         return time.monotonic() - self._last_used
 
-    def evict(self) -> None:
-        """Release the model from VRAM. No-op if not currently resident."""
+    def evict(self) -> bool:
+        """Release the model from VRAM unless a synthesis is active. True if released."""
+        return self.evict_if_idle(0.0)
+
+    def evict_if_idle(self, min_idle_seconds: float) -> bool:
+        """Atomically re-check residency, active leases and idleness, then release."""
         with self._idle_lock:
-            if not self._resident:
-                return
+            if not self._resident or self._active > 0 or self.idle_seconds() < min_idle_seconds:
+                return False
             try:
                 self._release()
             finally:
@@ -113,9 +163,10 @@ class GpuEngine:
                 import torch
                 if self.device == "cuda":
                     torch.cuda.empty_cache()
-            except Exception:  # noqa: BLE001
-                pass
+            except (RuntimeError, ImportError) as ex:
+                _log.warning("could not release unused CUDA cache for '%s': %s", self.name, ex)
             _log.info("uni-voices engine '%s' evicted from %s (idle)", self.name, self.device)
+            return True
 
     def ensure_resident(self) -> None:
         with self._idle_lock:
@@ -124,11 +175,60 @@ class GpuEngine:
                 self._resident = True
                 _log.info("uni-voices engine '%s' reloaded to %s", self.name, self.device)
 
-    def synth_stream(self, text: str, voice: str, language: str | None) -> Iterator[np.ndarray]:
+    def _acquire_lease(self) -> None:
         with self._idle_lock:
             self.ensure_resident()
+            self._active += 1
             self._last_used = time.monotonic()
-        yield from self._synth(text, voice, language)
+
+    def _release_lease(self) -> None:
+        with self._idle_lock:
+            self._active -= 1
+            self._last_used = time.monotonic()
+
+    def _record_failure(self, ex: BaseException) -> None:
+        if is_fatal_fault(ex):
+            self._fatal = f"{type(ex).__name__}: {ex}"
+            _log.error("uni-voices engine '%s' is FATAL: %s", self.name, self._fatal)
+        else:
+            self._last_error = f"{type(ex).__name__}: {ex}"
+            _log.exception("uni-voices engine '%s' synthesis failed", self.name)
+
+    def synth_stream(self, text: str, voice: str, language: str | None) -> Iterator[np.ndarray]:
+        if self._fatal is not None:
+            raise RuntimeError(f"engine '{self.name}' is fatal: {self._fatal}")
+        if not any(c.isalnum() for c in text):
+            raise NothingToSpeak("text has no pronounceable characters")
+        if not self._infer.acquire(blocking=False):
+            raise EngineBusy(f"engine '{self.name}' already has an active stream")
+        leased = False
+        inner = None
+        try:
+            self._acquire_lease()
+            leased = True
+            inner = self._synth(text, voice, language)
+            while True:
+                chunk = next(inner, None)
+                if chunk is None:
+                    break
+                if np.asarray(chunk).size == 0:
+                    continue  # an empty segment is not audio; a stream of only these yields nothing
+                yield chunk
+            self._last_error = None
+        except NothingToSpeak:
+            self._last_error = None
+            raise
+        except Exception as ex:  # noqa: BLE001 — classify, then re-raise to the caller
+            self._record_failure(ex)
+            raise
+        finally:
+            try:
+                if inner is not None:
+                    inner.close()
+            finally:
+                if leased:
+                    self._release_lease()
+                self._infer.release()
 
     # --- subclass hooks ---
     def _build(self) -> None: raise NotImplementedError

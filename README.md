@@ -34,6 +34,23 @@ and refuses overwriting. Run checker regressions with
 
 ## API
 
+Each engine admits one live synthesis stream; another request to the same engine
+fails promptly with 429 and `Retry-After` rather than waiting in the shared worker
+pool. Other engines can serve independently. A stream holds a model-residency lease
+until normal completion, error or disconnect; idle eviction rechecks that lease
+and idleness atomically. No thread-owned lock is held across streaming yields.
+
+Operational model failures propagate instead of silently becoming empty audio.
+Known sticky CUDA-context failures make process health return 503, even if another
+engine has not encountered the poisoned context yet. Allocation failures are not
+sticky fatal state. First-chunk errors remain HTTP failures; mid-stream failures
+abort the response. Response cleanup closes primed generators even if headers
+cannot be sent. Existing model weights, voices, precision and PCM remain unchanged.
+
+Runtime dependency versions match the inspected serving image. Build-time prefetch
+pins the public Kokoro model revision and checks the Russian Silero weight hash
+against that baseline; a changed model fails the build instead of silently shipping.
+
 - `GET /health` — service liveness + per-engine readiness.
 - `GET /voices` (`?engine=&language=&gender=`) — persona catalogue
   (`id, engine, language, gender, default, description`).
@@ -48,6 +65,14 @@ and refuses overwriting. Run checker regressions with
   ```
   Returns chunked `audio/pcm` (LE int16 mono) with `X-Sample-Rate`, `X-Channels`,
   and the resolved `X-Engine` / `X-Voice` headers.
+
+### Engine selection
+
+`UNIVOICES_ENGINES` is a comma-separated list of engines to import and construct
+(`kokoro`, `roest-da`, `silero-v5-russian`). Unset keeps all three. An empty,
+blank-item, duplicate or unknown value fails startup. `/health`, `/voices` and
+`/languages` only report the selected engines (e.g. `kokoro,silero-v5-russian`
+serves English and Russian and never loads the Danish engine).
 
 ## Develop / test (no GPU)
 

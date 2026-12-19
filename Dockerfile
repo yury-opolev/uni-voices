@@ -34,8 +34,10 @@ RUN pip install --extra-index-url https://download.pytorch.org/whl/cu124 \
 # multi-GB model downloads on rebuild.
 COPY scripts/ ./scripts/
 RUN python scripts/prefetch_models.py
+# Runtime loads only the verified baked weights; never resolve or fetch Hugging Face revisions.
+ENV HF_HUB_OFFLINE=1
 
-COPY app.py registry.py ./
+COPY app.py registry.py streaming.py engine_selection.py ./
 COPY engines/ ./engines/
 
 EXPOSE 8000
@@ -47,4 +49,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=900s --retries=3 \
         r=urllib.request.urlopen('http://localhost:8000/health'); \
         sys.exit(0 if r.status==200 else 1)" || exit 1
 
-CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "5"]

@@ -31,16 +31,19 @@ class EngineRegistry:
         return list(self._engines.values())
 
     def health(self) -> dict:
-        engines = {
-            e.name: {
+        engines = {}
+        for e in self._engines.values():
+            info = e.health_info() if hasattr(e, "health_info") else {
+                "state": "available" if e.loaded else "unavailable"}
+            engines[e.name] = {
                 "loaded": bool(e.loaded),
                 "resident": bool(getattr(e, "resident", e.loaded)),
                 "device": getattr(e, "device", "unknown"),
                 "nativeSampleRate": e.native_sample_rate,
+                **info,
             }
-            for e in self._engines.values()
-        }
-        return {"ready": any(v["loaded"] for v in engines.values()), "engines": engines}
+        fatal = any(v["state"] == "fatal" for v in engines.values())
+        return {"ready": not fatal and any(v["loaded"] for v in engines.values()), "engines": engines}
 
     def _all_personas(self) -> list[tuple[str, Persona]]:
         return [(e.name, p) for e in self._engines.values() for p in e.voices()]

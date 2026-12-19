@@ -5,8 +5,14 @@ All responses are JSON except the audio stream, which is `audio/pcm`.
 
 ## `GET /health`
 
-Service liveness + per-engine readiness. Always `200` while the service is up;
-per-engine `loaded` drives a consumer's per-engine readiness/fallback.
+Service liveness + per-engine readiness. `200` while any engine can serve;
+`503` when ANY engine is fatal (`state: "fatal"`), even if others can still serve, so the
+container restarts and recovers it. Per-engine
+`loaded` drives a consumer's per-engine readiness/fallback. `state` is one of
+`available`, `idle` (evicted, reloads on demand), `inference`, `fatal`
+(CUDA/cuDNN/cuBLAS fault; needs a process restart, requests get 503) or
+`unavailable`. Transient out-of-memory is not fatal. `lastError` carries the
+latest failure. A failure after the response has started aborts the connection.
 
 ```json
 {
@@ -70,6 +76,11 @@ Resolved by language + persona/gender:
 **Response:** `200`, `Content-Type: audio/pcm`, headers `X-Sample-Rate`,
 `X-Channels: 1`, and the resolved `X-Engine` / `X-Voice`. Body = streamed
 little-endian int16 mono PCM.
+
+**`204`** (no body): validated input the engine cannot pronounce — no letters/digits
+(punctuation only), text outside the engine's script (e.g. Latin for Silero Russian) or
+Silero rejecting the text, or any engine finishing without audio and without an error (e.g. Kokoro g2p yielding no segments). A deliberate no-audio outcome, not a fault. A `200` with an
+empty/short body is NOT this: it means a failed synthesis.
 
 **Errors:** `400` (unknown engine/voice, unknown gender, unsupported language, no
 selection, empty/oversized text, out-of-range `sampleRate`), `503` (engine not
