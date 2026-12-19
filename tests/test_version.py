@@ -26,5 +26,5 @@ def test_compute_version_reads_env_build(monkeypatch):
 
 def test_compute_version_falls_back_to_baseline_z(monkeypatch):
     monkeypatch.delenv("UNIVOICES_BUILD", raising=False)
-    # no build supplied -> z from version.json baseline (0)
-    assert compute_version() == "0.1.0"
+    expected = json.loads((ROOT / "version.json").read_text(encoding="utf-8"))["version"]
+    assert compute_version() == expected
